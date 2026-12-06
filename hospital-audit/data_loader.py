@@ -16,12 +16,10 @@ SECTION_NAMES = {
     "Data Protection": "Data Protection & Encryption",
 }
 
-URGENCY_LABELS = {
-    1: "Immediate",
-    2: "1–4 weeks",
-    3: "1–3 months",
-    4: "3–6 months",
-}
+# The five urgency values used in the CSV, most urgent first. Ranking uses this
+# order; the app shows each item's own value, not a bucket.
+URGENCY_ORDER = ["Immediate", "1-2 Weeks", "2-4 Weeks", "1-3 Months", "3-6 Months"]
+UNKNOWN_URGENCY_RANK = 99   # anything else sorts last and shows up in the Data check tab
 
 
 def normalize_severity(text: str) -> str:
@@ -33,34 +31,45 @@ def normalize_severity(text: str) -> str:
     return "Unrated"
 
 
-def urgency_rank(text: str) -> int:
-    """Shortest timeline mentioned wins (1 = most urgent)."""
-    t = str(text).lower()
-    if "immediate" in t:
-        return 1
-    if "week" in t:
-        return 2
-    numbers = [int(n) for n in re.findall(r"\d+", t)]
-    if "month" in t and numbers and numbers[0] >= 3:
-        return 4
-    return 3
+def normalize_urgency(text: str) -> str:
+    """Matches a cell to one of URGENCY_ORDER, ignoring case, spaces and en dashes.
+
+    Returns the cleaned text unchanged if it is not one of the five values.
+    """
+    t = re.sub(r"\s+", " ", str(text).replace("–", "-")).strip()
+    t = re.sub(r"\s*-\s*", "-", t)
+    for value in URGENCY_ORDER:
+        if t.lower() == value.lower():
+            return value
+    return t
+
+
+def urgency_rank(value: str) -> int:
+    """1 = most urgent. Expects the output of normalize_urgency."""
+    if value in URGENCY_ORDER:
+        return URGENCY_ORDER.index(value) + 1
+    return UNKNOWN_URGENCY_RANK
 
 
 MARKER = re.compile(r"^\s*(?:[•○\-\*–]|\d{1,2}[\.\)](?=\s*(?:[A-Z][a-z]|\s)))\s*")
 
 
 def split_actions(text: str) -> list[str]:
-    """Turns messy action-item text into a clean list of steps.
+    """Turns action-item text into a clean list of steps.
 
-    A new step starts only at a bullet, a number ("1." / "2)") or "Enhancement:".
-    Lines without one are wrapped text and get joined to the previous step.
+    Two layouts appear in the CSV:
+    - Bulleted or numbered ("•", "-", "1."): a step starts at a marker or at
+      "Enhancement:"; unmarked lines are wrapped text joined to the step above.
+    - Plain: one step per line. "Enhancement:" lines are steps too, so they
+      don't switch the cell into the bulleted layout.
+    A single paragraph with no line breaks is split into sentences.
     """
     t = str(text).replace("\r\n", "\n").replace("\r", "\n")
-    t = re.sub(r"[ \t]{2,}(?=Enhancement:)", "\n", t)                # inline "Enhancement:"
+    t = re.sub(r"(?<=[.)])[ \t]+(?=Enhancement:)", "\n", t)          # "...retired.  Enhancement:"
     t = re.sub(r"(?<=\s)(?=\d{1,2}\.\s?[A-Z][a-z])", "\n", t)        # inline "2.Confirm"
     lines = t.split("\n")
 
-    has_markers = any(MARKER.match(l) or l.strip().startswith("Enhancement:") for l in lines)
+    has_markers = any(MARKER.match(l) for l in lines)
     if not has_markers:
         non_empty = [l.strip() for l in lines if l.strip()]
         if len(non_empty) > 1:            # one step per line
@@ -103,7 +112,7 @@ def clean_standard(text: str) -> str:
 
 def load_checklist() -> pd.DataFrame:
     raw = pd.read_csv(DATA_PATH, encoding="utf-8-sig")
-    raw = raw.rename(columns={"0": "ID"})          # leftover pandas index column
+    raw = raw.rename(columns={"#": "ID", "0": "ID"})   # "0" was a leftover pandas index header
 
     df = pd.DataFrame()
     df["id"] = raw["ID"].astype(int)
@@ -116,8 +125,8 @@ def load_checklist() -> pd.DataFrame:
     df["severity_raw"] = raw["Risk / Severity"].str.strip()
     df["severity"] = raw["Risk / Severity"].map(normalize_severity)
     df["urgency_raw"] = raw["Urgency"].str.strip()
-    df["urgency_rank"] = raw["Urgency"].map(urgency_rank)
-    df["urgency"] = df["urgency_rank"].map(URGENCY_LABELS)
+    df["urgency"] = raw["Urgency"].map(normalize_urgency)
+    df["urgency_rank"] = df["urgency"].map(urgency_rank)
     df["justification"] = raw["Justification"].str.strip()
     df["links"] = raw["Links"].map(extract_links)
     return df
@@ -125,4 +134,4 @@ def load_checklist() -> pd.DataFrame:
 
 if __name__ == "__main__":
     d = load_checklist()
-    print(d[["id", "title", "severity", "urgency"]].to_string())
+    print(d[["id", "title", "severity", "urgency", "urgency_rank"]].to_string())
