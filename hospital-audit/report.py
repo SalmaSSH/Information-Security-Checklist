@@ -32,7 +32,6 @@ def to_export(report: pd.DataFrame) -> pd.DataFrame:
             "Section": report["section"],
             "Severity": report["severity"],
             "Urgency": report["urgency"],
-            "Urgency (as written)": report["urgency_raw"],
             "Audit question": report["question"],
             "Action items": report["actions"].map(
                 lambda a: "\n".join(f"{i}. {x}" for i, x in enumerate(a, 1))
@@ -49,8 +48,8 @@ def to_csv_bytes(export: pd.DataFrame) -> bytes:
 
 
 def to_xlsx_bytes(export: pd.DataFrame) -> bytes:
-    widths = {"A": 7, "B": 6, "C": 34, "D": 28, "E": 11, "F": 14, "G": 28,
-              "H": 50, "I": 80, "J": 50, "K": 60, "L": 50}
+    widths = {"A": 7, "B": 6, "C": 34, "D": 28, "E": 11, "F": 13,
+              "G": 50, "H": 80, "I": 50, "J": 60, "K": 50}
     buf = BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as writer:
         export.to_excel(writer, index=False, sheet_name=SHEET)

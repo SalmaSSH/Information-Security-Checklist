@@ -4,7 +4,7 @@ from urllib.parse import urlparse
 import pandas as pd
 import streamlit as st
 
-from data_loader import load_checklist
+from data_loader import URGENCY_ORDER, load_checklist
 from report import build_report, to_csv_bytes, to_export, to_xlsx_bytes
 
 st.set_page_config(
@@ -63,9 +63,7 @@ sel_sections = st.sidebar.multiselect(
     "Section", list(dict.fromkeys(df["section"])), key="f_section"
 )
 sel_severity = st.sidebar.multiselect("Severity", ["High", "Medium", "Low"], key="f_severity")
-sel_urgency = st.sidebar.multiselect(
-    "Urgency", ["Immediate", "1–4 weeks", "1–3 months", "3–6 months"], key="f_urgency"
-)
+sel_urgency = st.sidebar.multiselect("Urgency", URGENCY_ORDER, key="f_urgency")
 query = st.sidebar.text_input("Search", key="f_query", placeholder="e.g. backup, MFA, HICP")
 st.sidebar.caption("Leave a filter empty to include everything. Filters apply to the Checklist tab only.")
 st.sidebar.button("Reset progress", on_click=reset_progress)
@@ -175,7 +173,7 @@ with tab_report:
 
         summary = pd.crosstab(report["urgency"], report["severity"])
         summary = summary.reindex(
-            index=[u for u in ["Immediate", "1–4 weeks", "1–3 months", "3–6 months"] if u in summary.index],
+            index=[u for u in URGENCY_ORDER if u in summary.index],
             columns=[s for s in ["High", "Medium", "Low"] if s in summary.columns],
         )
         st.caption("Unresolved items by urgency and severity")
@@ -219,6 +217,6 @@ with tab_data:
     odd_sev = df[df["severity_raw"].str.lower() != df["severity"].str.lower()]
     st.write("**Severity values that aren't a single High/Medium/Low:**")
     st.dataframe(odd_sev[["id", "title", "severity_raw", "severity"]], hide_index=True)
-    odd_urg = df[df["urgency_raw"].str.contains(r"[;(]| for | to start", regex=True)]
-    st.write("**Urgency values with extra wording:**")
-    st.dataframe(odd_urg[["id", "title", "urgency_raw", "urgency"]], hide_index=True)
+    odd_urg = df[~df["urgency"].isin(URGENCY_ORDER)]
+    st.write(f"**Urgency values that aren't one of {', '.join(URGENCY_ORDER)}** (ranked last):")
+    st.dataframe(odd_urg[["id", "title", "urgency_raw"]], hide_index=True)
