@@ -5,7 +5,6 @@ import pandas as pd
 from openpyxl.styles import Alignment, Font, PatternFill
 
 SEVERITY_ORDER = {"High": 0, "Medium": 1, "Low": 2, "Unrated": 3}
-SHEET = "Remediation roadmap"
 
 
 def build_report(df: pd.DataFrame, completed: set, order: str = "urgency") -> pd.DataFrame:
@@ -22,23 +21,23 @@ def build_report(df: pd.DataFrame, completed: set, order: str = "urgency") -> pd
     return open_df.drop(columns="_sev")
 
 
-def to_export(report: pd.DataFrame) -> pd.DataFrame:
-    """Flat, client-friendly table for CSV / Excel."""
+def to_export(report: pd.DataFrame, t: dict) -> pd.DataFrame:
+    """Flat, client-friendly table for CSV / Excel, with headers in the UI language (t)."""
     return pd.DataFrame(
         {
-            "Rank": report["rank"],
-            "ID": report["id"],
-            "Item": report["title"],
-            "Section": report["section"],
-            "Severity": report["severity"],
-            "Urgency": report["urgency"],
-            "Audit question": report["question"],
-            "Action items": report["actions"].map(
+            t["col_rank"]: report["rank"],
+            t["col_id"]: report["id"],
+            t["col_item"]: report["title"],
+            t["section"]: report["section"],
+            t["severity"]: report["severity_label"],
+            t["urgency"]: report["urgency_label"],
+            t["x_audit_question"]: report["question"],
+            t["x_actions"]: report["actions"].map(
                 lambda a: "\n".join(f"{i}. {x}" for i, x in enumerate(a, 1))
             ),
-            "Standard & control": report["standard"],
-            "Justification": report["justification"],
-            "References": report["links"].map(lambda links: "\n".join(links)),
+            t["x_standard"]: report["standard"],
+            t["x_justification"]: report["justification"],
+            t["x_references"]: report["links"].map(lambda links: "\n".join(links)),
         }
     )
 
@@ -47,13 +46,14 @@ def to_csv_bytes(export: pd.DataFrame) -> bytes:
     return export.to_csv(index=False).encode("utf-8-sig")  # utf-8-sig so Excel reads it correctly
 
 
-def to_xlsx_bytes(export: pd.DataFrame) -> bytes:
+def to_xlsx_bytes(export: pd.DataFrame, sheet: str = "Remediation roadmap", rtl: bool = False) -> bytes:
     widths = {"A": 7, "B": 6, "C": 34, "D": 28, "E": 11, "F": 13,
               "G": 50, "H": 80, "I": 50, "J": 60, "K": 50}
     buf = BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as writer:
-        export.to_excel(writer, index=False, sheet_name=SHEET)
-        ws = writer.sheets[SHEET]
+        export.to_excel(writer, index=False, sheet_name=sheet)
+        ws = writer.sheets[sheet]
+        ws.sheet_view.rightToLeft = rtl
         for col, width in widths.items():
             ws.column_dimensions[col].width = width
         for row in ws.iter_rows():

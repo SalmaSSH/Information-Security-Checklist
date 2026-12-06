@@ -8,7 +8,14 @@ from pathlib import Path
 
 import pandas as pd
 
-DATA_PATH = Path(__file__).parent / "data" / "Checklist_Items.csv"
+DATA_DIR = Path(__file__).parent / "data"
+DATA_PATH = DATA_DIR / "Checklist_Items.csv"        # English: the source of truth for ranking
+DATA_PATH_AR = DATA_DIR / "Checklist_Items_AR.csv"  # Arabic: same rows and column order
+
+# Both files have these 10 columns in this order (the Arabic headers are in
+# Arabic), so columns are matched by position and rows are joined on "#".
+COLUMNS = ["ID", "Title", "Section", "Standard & Control", "Audit Question",
+           "Associated Action Items", "Risk / Severity", "Urgency", "Justification", "Links"]
 
 # Cosmetic: nicer display names for sections. Edit freely.
 SECTION_NAMES = {
@@ -51,7 +58,10 @@ def urgency_rank(value: str) -> int:
     return UNKNOWN_URGENCY_RANK
 
 
-MARKER = re.compile(r"^\s*(?:[•○\-\*–]|\d{1,2}[\.\)](?=\s*(?:[A-Z][a-z]|\s)))\s*")
+AR = "\u0600-\u06FF"                             # Arabic letters
+WORD_START = rf"(?:[A-Z][a-z]|[{AR}])"            # start of an English or Arabic word
+ENHANCEMENT = r"(?:Enhancement|تحسين):"            # the Arabic file uses "تحسين:"
+MARKER = re.compile(rf"^\s*(?:[•○\-\*–]|\d{{1,2}}[\.\)](?=\s*(?:{WORD_START}|\s)))\s*")
 
 
 def split_actions(text: str) -> list[str]:
@@ -65,8 +75,8 @@ def split_actions(text: str) -> list[str]:
     A single paragraph with no line breaks is split into sentences.
     """
     t = str(text).replace("\r\n", "\n").replace("\r", "\n")
-    t = re.sub(r"(?<=[.)])[ \t]+(?=Enhancement:)", "\n", t)          # "...retired.  Enhancement:"
-    t = re.sub(r"(?<=\s)(?=\d{1,2}\.\s?[A-Z][a-z])", "\n", t)        # inline "2.Confirm"
+    t = re.sub(rf"(?<=[.)])[ \t]+(?={ENHANCEMENT})", "\n", t)       # "...retired.  Enhancement:"
+    t = re.sub(rf"(?<=\s)(?=\d{{1,2}}\.\s?{WORD_START})", "\n", t)   # inline "2.Confirm"
     lines = t.split("\n")
 
     has_markers = any(MARKER.match(l) for l in lines)
@@ -74,7 +84,7 @@ def split_actions(text: str) -> list[str]:
         non_empty = [l.strip() for l in lines if l.strip()]
         if len(non_empty) > 1:            # one step per line
             return non_empty
-        parts = re.split(r"(?<=[a-z\)]\.)\s+(?=[A-Z][a-z]+\s)", non_empty[0])
+        parts = re.split(rf"(?<=[a-z\){AR}]\.)\s+(?=(?:[A-Z][a-z]+|[{AR}]+)\s)", non_empty[0])
         return [p.strip() for p in parts if p.strip()]   # one paragraph: one step per sentence
 
     items: list[str] = []
@@ -82,7 +92,7 @@ def split_actions(text: str) -> list[str]:
         s = line.strip()
         if not s:
             continue
-        if MARKER.match(line) or s.startswith("Enhancement:"):
+        if MARKER.match(line) or re.match(ENHANCEMENT, s):
             items.append(MARKER.sub("", line).strip())
         elif items:
             items[-1] += " " + s
@@ -110,15 +120,29 @@ def clean_standard(text: str) -> str:
     return t.replace("○", "•")
 
 
-def load_checklist() -> pd.DataFrame:
-    raw = pd.read_csv(DATA_PATH, encoding="utf-8-sig")
-    raw = raw.rename(columns={"#": "ID", "0": "ID"})   # "0" was a leftover pandas index header
+def _read(path: Path) -> pd.DataFrame:
+    raw = pd.read_csv(path, encoding="utf-8-sig")
+    if len(raw.columns) != len(COLUMNS):
+        raise ValueError(f"{path.name}: expected {len(COLUMNS)} columns, found {len(raw.columns)}")
+    raw.columns = COLUMNS
+    raw["ID"] = raw["ID"].astype(int)
+    return raw
+
+
+def load_checklist(lang: str = "en") -> pd.DataFrame:
+    """One row per item.
+
+    severity / urgency / urgency_rank / section_key always come from the English
+    file, so ranking and filters work the same in both languages.
+    severity_label / urgency_label / section and the text fields are in `lang`.
+    """
+    raw = _read(DATA_PATH)
 
     df = pd.DataFrame()
-    df["id"] = raw["ID"].astype(int)
+    df["id"] = raw["ID"]
     df["title"] = raw["Title"].str.strip()
-    section = raw["Section"].str.strip()
-    df["section"] = section.replace(SECTION_NAMES)
+    df["section_key"] = raw["Section"].str.strip().replace(SECTION_NAMES)
+    df["section"] = df["section_key"]
     df["standard"] = raw["Standard & Control"].map(clean_standard)
     df["question"] = raw["Audit Question"].str.strip()
     df["actions"] = raw["Associated Action Items"].map(split_actions)
@@ -129,6 +153,23 @@ def load_checklist() -> pd.DataFrame:
     df["urgency_rank"] = df["urgency"].map(urgency_rank)
     df["justification"] = raw["Justification"].str.strip()
     df["links"] = raw["Links"].map(extract_links)
+    df["severity_label"] = df["severity"]
+    df["urgency_label"] = df["urgency"]
+
+    if lang == "ar":
+        ar = _read(DATA_PATH_AR).set_index("ID")
+        if sorted(ar.index) != sorted(df["id"]):
+            raise ValueError("The Arabic file's # column doesn't match the English file")
+        ar = ar.loc[df["id"]].reset_index(drop=True)
+        df["title"] = ar["Title"].str.strip()
+        df["section"] = ar["Section"].str.strip()
+        df["standard"] = ar["Standard & Control"].map(clean_standard)
+        df["question"] = ar["Audit Question"].str.strip()
+        df["actions"] = ar["Associated Action Items"].map(split_actions)
+        df["justification"] = ar["Justification"].str.strip()
+        df["links"] = ar["Links"].map(extract_links)
+        df["severity_label"] = ar["Risk / Severity"].str.strip()
+        df["urgency_label"] = ar["Urgency"].str.strip()
     return df
 
 
